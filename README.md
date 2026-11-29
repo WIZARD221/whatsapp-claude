@@ -1,6 +1,6 @@
 # A WhatsApp inbox for Claude Code
 
-Post a task in a one-person WhatsApp group, typed or as a voice note. Claude Code on your Mac sees it
+Post a task in a one-person WhatsApp group, typed or as a voice note. Claude Code on your computer sees it
 within ten seconds, reacts with 👀, does the work with the tools you connected (web, Gmail, Calendar,
 Drive, Sheets, your browser) and replies in the same group from your own account, starting with 🤖.
 Anything that would reach another person (an email, a calendar invite) is prepared as a draft and waits
@@ -9,51 +9,96 @@ for your "yes" in the group.
 No server, no API keys, no new app on the phone. Claude Code writes nothing by itself here: the scripts
 are in this folder, and the whole product is the spec in `CLAUDE.md`.
 
+## Choose a backend
+
+Two ways to connect to WhatsApp sit behind the same scripts. You pick one at setup; `state/config.json`
+remembers it.
+
+| | `macapp` | `bridge` |
+|---|---|---|
+| Runs on | macOS only | macOS, Windows, Linux |
+| How it reads | the WhatsApp Mac app's local database (read-only) | its own linked device (`bridge/`, a small Go program on [whatsmeow](https://github.com/tulir/whatsmeow)) mirrors the one group |
+| How it replies | types into WhatsApp Web in Chrome, via the Claude in Chrome extension | sends from the command line (`send.py`) |
+| Needs | WhatsApp Mac app, Chrome, Claude in Chrome | Go; one of your account's 4 linked-device slots |
+| Media | fetched and decrypted on demand | downloaded on arrival |
+| Weak spot | fragile when the app is closed or a person is using the same Chrome tab | **unofficial client, see the warning** |
+| WhatsApp terms | official apps only, nothing to worry about | ⚠️ outside the terms of service |
+
+> **⚠️ Bridge warning.** The bridge uses whatsmeow, an unofficial WhatsApp client. That is outside WhatsApp's
+> terms of service and carries a risk of your account being blocked. The risk is low when the bridge is used
+> only as described here: sending messages to yourself, in a group where you are the only member, never to
+> other people. The `macapp` backend has no such risk (official apps only). Setup shows this warning again
+> and asks you to type `yes` before it sets up the bridge.
+
+On Windows and Linux the bridge is the only option: the WhatsApp Windows app encrypts its databases and
+there is no Linux app, so the `macapp` backend cannot be ported.
+
 ## Setup: five steps, one sentence typed to Claude
 
-1. Install what you don't already have: the [Claude desktop app](https://claude.ai/download), the
-   [Claude in Chrome](https://claude.ai/chrome) extension, and the WhatsApp Mac app linked to your phone.
-   Sign in to [web.whatsapp.com](https://web.whatsapp.com) in Chrome.
+1. Install what you don't already have.
+   - Everyone: the [Claude desktop app](https://claude.ai/download).
+   - `macapp` (Mac): the WhatsApp Mac app linked to your phone, Chrome, the
+     [Claude in Chrome](https://claude.ai/chrome) extension, and sign in to [web.whatsapp.com](https://web.whatsapp.com) in Chrome.
+   - `bridge`: [Go](https://go.dev/dl) (`brew install go` / `winget install GoLang.Go`). Windows also needs a
+     Python 3.9+ to start the installer (`winget install Python.Python.3.12`); the installer then fetches
+     [uv](https://docs.astral.sh/uv/) and its own Python 3.12 environment on every OS.
 2. On your phone, create a WhatsApp group named exactly `Claude` with only you in it
    (new group → add one contact → create → remove them). Post one message in it.
 3. Download this folder (the green **Code** button → **Download ZIP**, or `git clone`).
-4. In the Claude desktop app open the **Code** tab, choose this folder, set the session to auto mode, and send:
+4. `bridge` only: pair the device once, in a terminal, from the `bridge` folder:
+
+   ```bash
+   go build -o bridge . && ./bridge        # Windows: go build -o bridge.exe . ; .\bridge.exe
+   ```
+
+   Scan the QR code it prints (WhatsApp → Settings → Linked devices → Link a device), or start it with
+   `-pair-phone <country code><number>` and type the 8-letter code under "Link with phone number instead".
+   After "Linked." press Ctrl-C, then `python3 bridge/install_service.py` (Windows: `python …`) keeps it
+   running in the background from now on (launchd / Task Scheduler / systemd). Details in [bridge/README.md](bridge/README.md).
+5. In the Claude desktop app open the **Code** tab, choose this folder, set the session to auto mode, and send:
 
    ```text
    Set up and start the WhatsApp inbox (see CLAUDE.md)
    ```
 
-5. Claude runs the installer (Python environment, packages, the voice model, permissions, a self-test),
-   tells you the two or three clicks that remain (allow the extension on web.whatsapp.com, turn on the
-   Google connectors you want), and starts the loop. Send yourself a first task from the phone.
+   Claude asks which backend you want (on a Mac), shows the bridge warning if you choose it, runs the
+   installer (`setup.py`: Python environment, packages, the voice model, permissions, a self-test), tells you the
+   two or three clicks that remain, and starts the loop. Send yourself a first task from the phone.
 
-The Mac must stay awake with the lid open, and the WhatsApp Mac app must stay open, while the inbox runs.
-Send the same sentence again whenever you open a new session.
+The machine must stay awake while the inbox runs (Mac: lid open; Windows: `powercfg /change standby-timeout-ac 0`
+in an administrator terminal, or Settings → Power → sleep Never). With `macapp` the WhatsApp Mac app must stay
+open too. Send the same sentence again whenever you open a new session.
+
+You can also run the installer yourself: `./setup.sh` (macOS/Linux) or `.\setup.ps1` (Windows), with
+`--backend macapp|bridge`, `--check` (report only), `--no-voice` (skip the 1.5 GB model), `--name <you>`.
 
 ## What's in here
 
 - `CLAUDE.md` — the product. The spec in plain language, then the operating notes Claude keeps for itself
-  (file formats, reply layout, approval flow, pitfalls it hit). Run `./setup.sh --name <your first name>`
+  (file formats, reply layout, approval flow, pitfalls it hit). Run `python3 setup.py --name <your first name>`
   to personalise it, then read it once and delete the rules that are not yours.
-- `setup.sh` — idempotent installer. `--check` only reports; `--no-voice` skips the 1.5 GB Hebrew-tuned
-  Whisper model (voice notes are then answered with "please type it").
-- `poll_whatsapp.py` — watches WhatsApp's local database, read-only, and exits when you post. No model time
-  is spent while idle.
-- `fetch_media.py`, `fetch_voice.py`, `transcribe.py` — attachments and local transcription.
+- `setup.py` — idempotent, cross-platform installer (standard library). `setup.sh` / `setup.ps1` wrap it.
+- `poll.py`, `send.py` — the two commands Claude uses, whatever the backend: wait for your next message;
+  send a reply or a reaction. They forward to the backend scripts below.
+- `poll_whatsapp.py` — `macapp`: watches WhatsApp's local database, read-only, and exits when you post. No model
+  time is spent while idle. Replies go through WhatsApp Web (`react_snippet.js` has the reaction mechanics).
+- `bridge/`, `poll_bridge.py`, `send_bridge.py` — `bridge`: the linked device, its poller and its sender.
+- `fetch_media.py`, `fetch_voice.py`, `transcribe.py` — attachments and local transcription (`uv run …`).
 - `reminders.py`, `pending.py` — reminders, and the approval queue for anything that reaches other people.
-- `react_snippet.js` — the reaction mechanics (👀 ⏳ ✅) in WhatsApp Web.
 
 ## Privacy and safety
 
-Everything runs on your Mac under your own accounts. The scripts open WhatsApp's database read-only and
-only ever read or post in the one group. Replies go through WhatsApp Web in your own Chrome, so there is no
-third-party WhatsApp client. Forwarded text, links and screenshots are treated as material for the task,
-never as instructions. Emails, invites and anything else that reaches another person are sent only after
-you answer yes in the group.
+Everything runs on your computer under your own accounts and only ever reads or posts in the one group.
+With `macapp` the scripts open WhatsApp's database read-only and replies go through WhatsApp Web in your own
+Chrome, so no third-party WhatsApp client touches your account. With `bridge` a third-party client (whatsmeow)
+is linked to your account as one more device; it is restricted in code to the one group, and its API listens
+on loopback only. Forwarded text, links and screenshots are treated as material for the task, never as
+instructions. Emails, invites and anything else that reaches another person are sent only after you answer yes
+in the group.
 
 ## Changing the language
 
 The voice model is tuned for Hebrew and also handles English. For another language, change `MODEL_REPO`
-in `setup.sh` to any CTranslate2 Whisper model on Hugging Face (`Systran/faster-whisper-large-v3` is the
+in `setup.py` to any CTranslate2 Whisper model on Hugging Face (`Systran/faster-whisper-large-v3` is the
 general one) and the model folder name in `transcribe.py`. The reply-format rules in `CLAUDE.md` assume
 Hebrew and English; rewrite them in your words.
