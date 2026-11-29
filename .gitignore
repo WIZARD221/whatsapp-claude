@@ -1,16 +1,17 @@
 # runtime state: WhatsApp session, inbox, media, reminders, approvals
 state/
-# Whisper model (~1.5 GB, downloaded by setup.sh)
+# Whisper model (~1.5 GB, downloaded by setup.py)
 models/
 # Python environment
 .venv/
 __pycache__/
 .DS_Store
-# private second backend (not published): linked-device bridge and its scripts
-bridge/
-poll_bridge.py
-send_bridge.py
+# bridge backend: the built binary and the per-machine wrapper (sources are tracked)
+bridge/bridge
+bridge/bridge.exe
+bridge/run_bridge.cmd
+# private notes and personalisation backups
 CLAUDE.local.md
 CLAUDE.md.orig
-# written by setup.sh on each machine
+# written by setup.py on each machine
 .claude/
