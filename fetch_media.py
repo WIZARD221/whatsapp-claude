@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Fetch a media attachment (voice note, image, video, document, sticker) of a message in the
-WhatsApp Mac app's ChatStorage.sqlite. Uses the local copy when the app kept one, otherwise
-downloads the encrypted blob from WhatsApp's CDN and decrypts it with the key in the database.
-Usage: .venv/bin/python fetch_media.py <message stanza id> [out_dir]
+"""Fetch a media attachment (voice note, image, video, document, sticker) of a message. With the
+bridge backend the file is already on disk; with the macapp backend it comes from the WhatsApp Mac
+app's ChatStorage.sqlite: the local copy when the app kept one, otherwise the encrypted blob from
+WhatsApp's CDN, decrypted with the key in the database.
+Usage: uv run fetch_media.py <message stanza id> [out_dir]
 Prints JSON: {"path", "type", "mime", "title", "caption", "bytes"}.
 """
 import hashlib, hmac, json, mimetypes, os, re, sqlite3, sys, urllib.request
@@ -18,9 +19,9 @@ BRIDGE_INBOX = os.path.join(HERE, "state", "bridge", "inbox.db")
 
 
 def from_bridge(stanza):
-    """Optional second backend: if a local mirror inbox exists at state/bridge/inbox.db (written by a
-    separate, private component that is not part of this repo), the file is already on disk in
-    state/audio or state/media. Same JSON as the Mac-app path below. Absent on a normal install."""
+    """Bridge backend: when the whatsmeow bridge (bridge/) keeps its inbox at state/bridge/inbox.db, the
+    file is already on disk in state/audio or state/media (downloaded on arrival). Same JSON as the
+    Mac-app path below. Absent with the macapp backend."""
     if not os.path.exists(BRIDGE_INBOX):
         return None
     try:

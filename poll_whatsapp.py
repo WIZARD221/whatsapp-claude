@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Poll the WhatsApp Mac app's local ChatStorage.sqlite for new messages in the
-"Claude" group. Exits (code 0) and prints JSON when a new message that does not
-start with the bot marker exists. No network, no model usage.
+"""macapp backend of the inbox poller (macOS only): polls the WhatsApp Mac app's local
+ChatStorage.sqlite for new messages in the "Claude" group. Exits (code 0) and prints JSON when a
+new message that does not start with the bot marker exists. No network, no model usage.
+Normally run through the dispatcher: python3 poll.py …
 
 Usage:
   poll_whatsapp.py --init            mark everything currently in the group as seen

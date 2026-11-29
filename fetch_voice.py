@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Compatibility wrapper: fetch a voice note. Prints only the output path.
-Usage: .venv/bin/python fetch_voice.py <message stanza id> [out_dir]   (see fetch_media.py)
+Usage: uv run fetch_voice.py <message stanza id> [out_dir]   (see fetch_media.py)
 """
 import json, os, subprocess, sys
 here = os.path.dirname(os.path.abspath(__file__))

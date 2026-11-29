@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Transcribe a voice note locally with the Hebrew-tuned Whisper model in ./models.
-Usage: .venv/bin/python transcribe.py <audio file> [--lang he|en|auto]
+Usage: uv run transcribe.py <audio file> [--lang he|en|auto]
 Prints JSON: {"language": ..., "text": ..., "avg_logprob": ...}
 """
 import argparse, json, os, sys
