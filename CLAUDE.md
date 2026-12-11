@@ -149,6 +149,8 @@ Yair approved WhatsApp formatting (bold `*…*`, monospace ```…```, bullets) o
 great"); this overrides the "no markdown" line in the verbatim spec above.
 Mixed Hebrew/English inside one line renders as a bidi mess in WhatsApp. Rules:
 - Never put an English phrase or sentence inside a Hebrew sentence. One language per line.
+- Times and time ranges read left-to-right, in Hebrew too (Yair, 8 Dec 2026): in an RTL line "13:15–13:30"
+  shows reversed, so wrap each one in the bidi isolate U+2066 … U+2069 (build the text in Python).
 - Line 1: `🤖 Re: “<first words of the task>”` alone. Line 2 onward: the answer.
 - Short lines. One point per line, bullets with `•`. Blank line between Hebrew and English blocks.
 - English text that must be exact (an email sentence, a subject line, an address, a URL) goes on its
@@ -286,6 +288,10 @@ Permissions that make this run without prompts (allow once):
   "סיכום הזמנה" give item | "N יח'" | line price | promo discount; the 5% club discount is NOT shown there
   (applied at checkout). Never press "מעבר לקופה". Wolt venue header text gives
   `מינימום הזמנה`, the delivery range (`‏12 ‏₪ - ‏0 ‏₪`) and `דמי תפעול`; Yair has Wolt+ so ALWAYS count Wolt delivery as 0 (his rule, 22 Nov 2026), only the ops fee (≤5.90) applies; Yango delivery is free above the minimum.
+  Wolt cart (8 Dec 2026, a supermarket venue): a full page load (`?search=` URL) RESETS the cart to the last item, so
+  open the venue once and search with the in-store box ("חיפוש ב- …", triple_click + type); add with a JS click on the
+  card's `[data-test-id="ItemCardStepperIncrement"]` (`[data-test-id="ItemCard"]` matched by text); read the total from
+  `[data-test-id="cart-view-button"]` and verify by clicking it (cart dialog lists every item). Never press checkout.
 - Investor lookups: LinkedIn people search with `network=["F"]` (1st degree) and keywords like investor,
   "venture capital", angel, "general partner"; extract `a[href*="/in/"]` texts with JS. WhatsApp
   presence = name match against `ContactsV2.sqlite` `ZWAADDRESSBOOKCONTACT.ZFULLNAME` (read-only,
