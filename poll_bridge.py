@@ -10,7 +10,8 @@ Usage:
   poll_bridge.py --once            check once and exit (code 0 new msgs, 3 none)
   poll_bridge.py --ack             mark all current messages as seen (after handling)
   poll_bridge.py --recent N        print the last N messages (debug / send verification)
-Exit codes: 0 new messages printed, 2 inbox unreadable or bridge never paired, 3 nothing new (--once).
+Exit codes: 0 new messages printed, 2 inbox unreadable (for 2 minutes, when polling) or bridge never paired,
+3 nothing new (--once).
 
 The state file (seen ids) is shared with poll_whatsapp.py: both backends key on the same
 WhatsApp message ids, so switching between them never re-delivers a handled task.
@@ -42,6 +43,7 @@ def restart_command():
 TYPE_CODES = {"text": 0, "image": 1, "video": 2, "audio": 3, "contact": 4, "location": 5,
               "document": 8, "gif": 11, "sticker": 15, "reaction": -1}
 NOT_TASKS = {"reaction"}
+GIVE_UP_AFTER = 120      # seconds the inbox may stay unreadable while polling (a bridge restart takes about 15)
 
 
 def connect():
@@ -151,14 +153,22 @@ def main():
         print(json.dumps({"error": "inbox_missing", "path": INBOX, "hint": "build and start the bridge once (see bridge/README.md) and pair it"})); sys.exit(2)
     st = load_state()
     misses = 0
+    polling = not (a.recent or a.init or a.ack or a.once)
+    unreadable_since = None
     while True:
-        if not (a.recent or a.init or a.ack or a.once):
+        if polling:
             misses = ensure_bridge_running(st, misses)
         try:
             con = connect()
             gjid, others, msgs = fetch(con)
             con.close()
+            unreadable_since = None
         except (sqlite3.Error, RuntimeError) as e:
+            # SQLite cannot open the inbox read-only between a clean stop of the bridge and its next start
+            unreadable_since = unreadable_since or time.monotonic()
+            if polling and time.monotonic() - unreadable_since < GIVE_UP_AFTER:
+                time.sleep(a.interval)
+                continue
             print(json.dumps({"error": "query_failed", "detail": str(e)})); sys.exit(2)
 
         if a.recent:
