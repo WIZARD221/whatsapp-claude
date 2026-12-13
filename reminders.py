@@ -12,6 +12,7 @@ poll_whatsapp.py calls `due_reminders()` every loop and exits with them under "r
 import json, os, sys, uuid
 from datetime import datetime
 
+sys.stdout.reconfigure(encoding="utf-8")                # Windows pipes default to a legacy code page
 HERE = os.path.dirname(os.path.abspath(__file__))
 PATH = os.path.join(HERE, "state", "reminders.json")
 
@@ -19,14 +20,14 @@ PATH = os.path.join(HERE, "state", "reminders.json")
 def load():
     if not os.path.exists(PATH):
         return []
-    with open(PATH) as f:
+    with open(PATH, encoding="utf-8") as f:
         return json.load(f)
 
 
 def save(items):
     os.makedirs(os.path.dirname(PATH), exist_ok=True)
     tmp = PATH + ".tmp"
-    with open(tmp, "w") as f:
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(items, f, ensure_ascii=False, indent=1)
     os.replace(tmp, PATH)
 

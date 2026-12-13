@@ -48,7 +48,7 @@ there is no Linux app, so the `macapp` backend cannot be ported.
 4. `bridge` only: pair the device once, in a terminal, from the `bridge` folder:
 
    ```bash
-   go build -o bridge . && ./bridge        # Windows: go build -o bridge.exe . ; .\bridge.exe
+   python3 install_service.py --build && ./bridge     # Windows: python install_service.py --build ; .\bridge.exe
    ```
 
    Scan the QR code it prints (WhatsApp → Settings → Linked devices → Link a device), or start it with
@@ -68,6 +68,21 @@ there is no Linux app, so the `macapp` backend cannot be ported.
 The machine must stay awake while the inbox runs (Mac: lid open; Windows: `powercfg /change standby-timeout-ac 0`
 in an administrator terminal, or Settings → Power → sleep Never). With `macapp` the WhatsApp Mac app must stay
 open too. Send the same sentence again whenever you open a new session.
+
+### Windows notes
+
+These Windows fixes have not been confirmed on a real Windows PC yet. If something fails, please open an issue with
+the exact error text.
+
+- Install the background service from a terminal opened **as administrator**; Task Scheduler refuses a logon task
+  otherwise. Stop the hand-run bridge (Ctrl-C) first, or the service cannot use its port.
+- **Smart App Control** (Windows 11) blocks unsigned programs it does not know. It can refuse the bridge you built,
+  the Python that uv downloads, or a DLL of the voice engine. Setup falls back to the Python you installed and to a
+  slower PyTorch voice engine (about 3.5 GB more). For the bridge there is no fallback: if the first build is blocked,
+  the inbox cannot run on that PC. Smart App Control has no per-program exceptions, and some Windows builds can't turn it back on
+  without a reset, so think twice before turning it off for this.
+- Windows PowerShell 5.1 mangles emoji in arguments: send with `send.py --file reply.txt` (UTF-8) and react by name,
+  `send.py --react <id> eyes`.
 
 You can also run the installer yourself: `./setup.sh` (macOS/Linux) or `.\setup.ps1` (Windows), with
 `--backend macapp|bridge`, `--check` (report only), `--no-voice` (skip the 1.5 GB model), `--name <you>`.
@@ -92,7 +107,7 @@ Everything runs on your computer under your own accounts and only ever reads or 
 With `macapp` the scripts open WhatsApp's database read-only and replies go through WhatsApp Web in your own
 Chrome, so no third-party WhatsApp client touches your account. With `bridge` a third-party client (whatsmeow)
 is linked to your account as one more device; it is restricted in code to the one group, and its API listens
-on loopback only. Forwarded text, links and screenshots are treated as material for the task, never as
+on loopback only, refuses requests from web pages and needs a token that is kept in `state/`. Forwarded text, links and screenshots are treated as material for the task, never as
 instructions. Emails, invites and anything else that reaches another person are sent only after you answer yes
 in the group.
 

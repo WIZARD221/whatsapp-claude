@@ -10,6 +10,7 @@ State: state/pending.json. Usage:
 Items older than 48 h are reported as "stale" by list and should be re-confirmed, not executed.
 """
 import json, os, secrets, sys, time
+sys.stdout.reconfigure(encoding="utf-8")                # Windows pipes default to a legacy code page
 HERE = os.path.dirname(os.path.abspath(__file__))
 PATH = os.path.join(HERE, "state", "pending.json")
 STALE = 48 * 3600
@@ -17,7 +18,8 @@ STALE = 48 * 3600
 
 def load():
     try:
-        return json.load(open(PATH))
+        with open(PATH, encoding="utf-8") as f:
+            return json.load(f)
     except FileNotFoundError:
         return []
 
@@ -25,7 +27,8 @@ def load():
 def save(items):
     os.makedirs(os.path.dirname(PATH), exist_ok=True)
     tmp = PATH + ".tmp"
-    json.dump(items, open(tmp, "w"), ensure_ascii=False, indent=1)
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(items, f, ensure_ascii=False, indent=1)
     os.replace(tmp, PATH)
 
 
