@@ -17,7 +17,7 @@
 //
 //	GET  /health                 {"connected","logged_in","group","group_name","others","needs_pairing"}
 //	GET  /messages?limit=N       last N stored messages (oldest first)
-//	POST /send   {"text": "..."} send text to the group        -> {"id","ts"}
+//	POST /send   {"text": "..."} send text to the group        -> {"id","ts","unread"}
 //	POST /react  {"id": "...", "emoji": "👀"}  react to a message ("" removes) -> {"ok":true}
 package main
 
@@ -43,6 +43,8 @@ import (
 
 	"github.com/mdp/qrterminal/v3"
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/appstate"
+	waCommon "go.mau.fi/whatsmeow/proto/waCommon"
 	waE2E "go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
@@ -59,6 +61,7 @@ var (
 	cfgListen     = flag.String("listen", "127.0.0.1:8765", "loopback address for the HTTP API")
 	cfgPairPhone  = flag.String("pair-phone", "", "pair with an 8-letter code for this phone number (digits, country code, no +) instead of a QR code")
 	cfgDeviceName = flag.String("device-name", "Claude inbox bridge", "name shown under Linked devices on the phone")
+	cfgMarkUnread = flag.Bool("mark-unread", true, "mark the group as unread on the phone after each text the bridge sends")
 	cfgVerbose    = flag.Bool("v", false, "verbose whatsmeow logs")
 )
 
@@ -72,6 +75,8 @@ type bridge struct {
 	groupName string
 	others    []string // active participants that are not this account
 	needsPair bool
+
+	unreadMu sync.Mutex // one chat-state change at a time
 }
 
 // ---------- inbox store ----------
@@ -369,6 +374,10 @@ func (b *bridge) eventHandler(evt any) {
 				}
 			}()
 		}
+	case *events.MarkChatAsRead:
+		if gj, ok := b.group(); ok && e.JID == gj {
+			log.Printf("group marked read=%v", e.Action.GetRead())
+		}
 	case *events.GroupInfo:
 		if gj, ok := b.group(); ok && e.JID == gj {
 			if gi, err := b.client.GetGroupInfo(ctx, gj); err == nil {
@@ -388,6 +397,17 @@ func (b *bridge) eventHandler(evt any) {
 	case *events.Disconnected:
 		log.Printf("disconnected; whatsmeow reconnects by itself")
 	}
+}
+
+// markUnread puts the unread dot on the group. Replies are sent from the user's own account, so WhatsApp never
+// shows them as new by itself. msgID is the message just sent. Only the configured group is ever touched.
+func (b *bridge) markUnread(gj types.JID, msgID types.MessageID, ts time.Time) error {
+	b.unreadMu.Lock()
+	defer b.unreadMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	key := &waCommon.MessageKey{RemoteJID: proto.String(gj.String()), FromMe: proto.Bool(true), ID: proto.String(string(msgID))}
+	return b.client.SendAppState(ctx, appstate.BuildMarkChatAsRead(gj, false, ts, key))
 }
 
 // ---------- HTTP API ----------
@@ -473,7 +493,16 @@ func (b *bridge) serve() {
 		}
 		b.insert(row{ID: resp.ID, Chat: gj.String(), Sender: sender, FromMe: true, TS: resp.Timestamp.Unix(), Type: "text", Text: req.Text})
 		log.Printf("sent %s %q", resp.ID, trunc(req.Text, 60))
-		writeJSON(w, 200, map[string]any{"id": resp.ID, "ts": resp.Timestamp.Unix()})
+		out := map[string]any{"id": resp.ID, "ts": resp.Timestamp.Unix()}
+		if *cfgMarkUnread {
+			// The message is already out: a failure here is reported, never turned into a failed send.
+			err := b.markUnread(gj, resp.ID, resp.Timestamp)
+			out["unread"] = err == nil
+			if err != nil {
+				log.Printf("mark unread: %v", err)
+			}
+		}
+		writeJSON(w, 200, out)
 	})
 	mux.HandleFunc("/react", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {

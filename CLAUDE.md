@@ -123,6 +123,7 @@ format, reaction ladder). `state/config.json` holds the choice; `poll.py` / `sen
   into the same `state/audio/<id>.opus` / `state/media/<id>.<ext>` paths, and serves a loopback-only API on
   `127.0.0.1:8765` (`GET /health`, `GET /messages?limit=N`, `POST /send {"text"}`, `POST /react {"id","emoji"}`).
   The group filter is in the Go code, not in the prompt: other chats are ignored on receive and refused on send.
+  After each text it marks the group as unread on the phone (`-mark-unread`, on by default), so the user sees there is a reply.
   Session store `state/bridge/whatsmeow.db`, log `state/bridge/bridge.log`. First run pairs (QR in the terminal,
   or `-pair-phone <country code><number>` for an 8-letter code); `bridge/install_service.py` keeps it running at
   login (launchd / Task Scheduler / systemd). Unofficial client: outside WhatsApp's terms, with a low but real
