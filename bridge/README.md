@@ -84,6 +84,7 @@ machine (it needs only this folder and Go).
 | `-listen` | `127.0.0.1:8765` | API address; loopback only |
 | `-pair-phone` | | pair with a code instead of a QR (digits, country code first, no `+`) |
 | `-device-name` | `Claude inbox bridge` | name under Linked devices |
+| `-mark-unread` | `true` | mark the group as unread after each text the bridge sends; `-mark-unread=false` turns it off |
 | `-v` | | verbose whatsmeow logs |
 
 ## API
@@ -98,10 +99,13 @@ the token, run `install_service.py` again; until then the old bridge keeps accep
 |---|---|---|
 | `GET /health` | | `connected`, `logged_in`, `group`, `group_name`, `others`, `needs_pairing` |
 | `GET /messages?limit=N` | | last N stored messages, oldest first |
-| `POST /send` | `{"text": "..."}` | `{"id", "ts"}` |
+| `POST /send` | `{"text": "..."}` | `{"id", "ts", "unread"}` |
 | `POST /react` | `{"id": "...", "emoji": "👀"}` | `{"ok": true}`; `""` removes the reaction |
 
 The group filter is enforced in the code: other chats are ignored on receive and refused on send.
+Replies come from your own account, so WhatsApp never shows them as new. After each text the bridge therefore marks
+the group as unread (a dot in the chat list, no sound or notification). `"unread": false` means the text went out but
+the mark failed; the reason is in the log.
 `send_bridge.py` (normally through `send.py`) wraps `/send`, `/react` and `/health`.
 
 ## Inbox schema
