@@ -86,6 +86,8 @@ Files in this folder:
   restarts the service (launchd / Task Scheduler / systemd) and reports `relaunched` / `{"warn":"bridge_restarted"}`.
 - `send_bridge.py "text"` (multi-line text is fine, WhatsApp `*bold*` works) / `--file path` / `--stdin`;
   `--react <message id> 👀` (`""` removes); `--health`. Prints JSON; exit 2 = bridge not running.
+  Windows PowerShell 5.1 mangles emoji in arguments: write the reply to a UTF-8 file and use `--file`, and react by
+  name (`eyes`, `ear`, `hourglass`, `check`, `none`).
 - `bridge/` — the bridge itself: a small Go program on whatsmeow (`main.go`), its README, and
   `install_service.py` (build + background service per OS, `--remove`, `--status`).
 - `fetch_media.py <stanza id>` — fetches any attachment (voice note, photo, video, document, sticker)
@@ -97,7 +99,9 @@ Files in this folder:
   `fetch_voice.py <stanza id>` is a thin wrapper that prints only the path.
 - `transcribe.py <audio>` — local faster-whisper with the Hebrew-tuned model
   `models/ivrit-whisper-large-v3-turbo-ct2` (CPU int8, ~10 s per voice note). Run with `uv run`.
-  Prints JSON with `text`, `language`, `avg_logprob` (below about -0.6 = unclear, ask instead of guessing).
+  Prints JSON with `text`, `language`, `avg_logprob` (below about -0.6 = unclear, ask instead of guessing), `engine`.
+  When ctranslate2 cannot load (Smart App Control on Windows 11) it uses the same model through PyTorch, `"engine":
+  "torch"`: slower, and its score is more optimistic, so there treat below about -0.25 or a phrase that repeats as unclear.
 - `reminders.py` — reminders Yair asks for in the group ("תזכיר לי מחר ב-10 ..."). The model converts the
   words to a local ISO time and runs `python3 reminders.py add "2026-11-19T10:00" "<text>" <message id>`;
   `list` shows open ones, `cancel <id>` cancels. The poller checks due reminders every loop and exits 0
@@ -122,6 +126,7 @@ format, reaction ladder). `state/config.json` holds the choice; `poll.py` / `sen
   into `state/bridge/inbox.db` (SQLite: `messages`, `meta`), downloads and decrypts every attachment on arrival
   into the same `state/audio/<id>.opus` / `state/media/<id>.<ext>` paths, and serves a loopback-only API on
   `127.0.0.1:8765` (`GET /health`, `GET /messages?limit=N`, `POST /send {"text"}`, `POST /react {"id","emoji"}`).
+  All but `/health` need the header `X-Bridge-Token` (`state/bridge/api_token`, which `send.py` reads); requests from web pages are refused.
   The group filter is in the Go code, not in the prompt: other chats are ignored on receive and refused on send.
   Session store `state/bridge/whatsmeow.db`, log `state/bridge/bridge.log`. First run pairs (QR in the terminal,
   or `-pair-phone <country code><number>` for an 8-letter code); `bridge/install_service.py` keeps it running at
@@ -236,7 +241,7 @@ The loop (run in this session, forever until told to stop; `python3` is `python`
    "reaction ✅. View reactions" and `pickerOpen` is false. If two messages arrive together, match the
    row by its own text, never by "last row". Then do the task, reply, and set ✅.
 3. Voice note (`type: audio`): `uv run fetch_voice.py <id>` then
-   `uv run transcribe.py state/audio/<id>.opus`; post "🤖 🎙️ <text>" in the group first.
+   `uv run transcribe.py state/audio/<id>.opus` (with the bridge skip the fetch: the poller's `media_path` is the file); post "🤖 🎙️ <text>" in the group first.
    If the model folder `models/` is missing (setup ran with `--no-voice`), reply that voice notes are off
    and ask for the task as text.
    Photo / document / video (`type: image|document|video`): `uv run fetch_media.py <id>`, then

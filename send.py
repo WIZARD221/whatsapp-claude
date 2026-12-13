@@ -8,6 +8,7 @@ Thin dispatcher around send_bridge.py; for the "macapp" backend there is no send
   send.py --file reply.txt         send the file's content
   echo text | send.py --stdin      send stdin
   send.py --react <message id> 👀   react (👀 👂 ⏳ ✅); "" removes the reaction
+                                   (names work too: eyes, ear, hourglass, check, none)
   send.py --health                 backend status (bridge: /health; macapp: app and database checks)
   send.py --backend                print the chosen backend
 

@@ -13,7 +13,8 @@
 //	bridge -group Claude -state ../state/bridge -listen 127.0.0.1:8765
 //	bridge -pair-phone <country code><number>   (link with a code instead of scanning the QR; digits only, no +)
 //
-// HTTP API (loopback only):
+// HTTP API (loopback only). Every call except /health needs the header X-Bridge-Token with the content of
+// <state>/api_token, and requests that come from a web page are refused (see guard):
 //
 //	GET  /health                 {"connected","logged_in","group","group_name","others","needs_pairing"}
 //	GET  /messages?limit=N       last N stored messages (oldest first)
@@ -23,7 +24,10 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -31,6 +35,7 @@ import (
 	"io"
 	"log"
 	"mime"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -398,7 +403,48 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-func (b *bridge) serve() {
+// loadToken returns the API token kept in <state>/api_token, creating it on the first run. The Python
+// tools read the same file, so nothing has to be configured.
+func loadToken(path string) (string, error) {
+	if raw, err := os.ReadFile(path); err == nil {
+		if t := strings.TrimSpace(string(raw)); len(t) >= 32 {
+			return t, nil
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	t := hex.EncodeToString(buf)
+	return t, os.WriteFile(path, []byte(t+"\n"), 0o600)
+}
+
+// guard keeps web pages away from the API. Listening on loopback is not enough: any page open in a browser on
+// this machine can POST to 127.0.0.1, and a text posted to the group is a task for Claude. So:
+//   - a request with an Origin or Sec-Fetch-Site header comes from a browser and is refused;
+//   - the Host must be a loopback name (a DNS name rebound to 127.0.0.1 is refused);
+//   - everything except /health needs the token, which only local programs that can read the state folder have.
+func guard(token string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := r.Host
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		if r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "" || (host != "127.0.0.1" && host != "localhost") {
+			writeJSON(w, 403, map[string]any{"error": "requests from web pages are refused"})
+			return
+		}
+		if r.URL.Path != "/health" && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Bridge-Token")), []byte(token)) != 1 {
+			writeJSON(w, 401, map[string]any{"error": "missing or wrong X-Bridge-Token (see state/bridge/api_token)"})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (b *bridge) serve(token string) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		b.mu.RLock()
@@ -516,10 +562,10 @@ func (b *bridge) serve() {
 		log.Printf("reaction %q on %s", req.Emoji, req.ID)
 		writeJSON(w, 200, map[string]any{"ok": true, "id": req.ID, "emoji": req.Emoji})
 	})
-	srv := &http.Server{Addr: *cfgListen, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Addr: *cfgListen, Handler: guard(token, mux), ReadHeaderTimeout: 5 * time.Second}
 	log.Printf("API on http://%s", *cfgListen)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Fatalf("http: %v", err)
+		log.Fatalf("http: %v (is another copy of the bridge still running?)", err)
 	}
 }
 
@@ -555,7 +601,7 @@ func main() {
 	flag.Parse()
 	log.SetFlags(log.Ldate | log.Ltime)
 	if !strings.HasPrefix(*cfgListen, "127.0.0.1:") && !strings.HasPrefix(*cfgListen, "localhost:") {
-		log.Fatal("-listen must be a loopback address; the API has no authentication")
+		log.Fatal("-listen must be a loopback address")
 	}
 	stateDir, err := filepath.Abs(*cfgStateDir)
 	if err != nil {
@@ -600,7 +646,11 @@ func main() {
 		}
 	}
 
-	go b.serve()
+	token, err := loadToken(filepath.Join(stateDir, "api_token"))
+	if err != nil {
+		log.Fatalf("api token: %v", err)
+	}
+	go b.serve(token)
 
 	if b.client.Store.ID == nil {
 		b.mu.Lock()

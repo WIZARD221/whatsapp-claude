@@ -9,13 +9,31 @@ Usage:
   send_bridge.py --file reply.txt       send the file's content
   echo "text" | send_bridge.py --stdin  send stdin
   send_bridge.py --react <message id> 👀   react (👀 👂 ⏳ ✅); an empty emoji "" removes the reaction
+                                        the names eyes, ear, hourglass, check, none work too
   send_bridge.py --health               bridge status
+Windows PowerShell 5.1 mangles emoji in arguments: there, send with --file and a UTF-8 file, and react by name.
 Prints JSON. Exit 0 on success, 1 on a bridge error, 2 when the bridge is not running.
 After sending, verify with: python3 poll.py --recent 1  (the reply must be the newest message).
 """
 import json, os, sys, urllib.error, urllib.request
 
 API = os.environ.get("BRIDGE_API", "http://127.0.0.1:8765")
+TOKEN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state", "bridge", "api_token")
+REACTIONS = {"eyes": "👀", "ear": "👂", "hourglass": "⏳", "check": "✅", "none": ""}
+
+for stream in (sys.stdin, sys.stdout, sys.stderr):      # Windows pipes default to a legacy code page
+    stream.reconfigure(encoding="utf-8")
+
+
+def token():
+    """The API token the bridge writes on its first run (a bridge built before it existed ignores it)."""
+    if os.environ.get("BRIDGE_TOKEN"):
+        return os.environ["BRIDGE_TOKEN"]
+    try:
+        with open(TOKEN_FILE, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
 
 
 def restart_hint():
@@ -29,7 +47,10 @@ def restart_hint():
 
 def call(path, body=None):
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(API + path, data=data, headers={"Content-Type": "application/json"} if data else {})
+    headers = {"X-Bridge-Token": token()}
+    if data:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(API + path, data=data, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=40) as r:
             return json.load(r)
@@ -53,10 +74,10 @@ def main():
     elif args[0] == "--react":
         if len(args) < 3:
             sys.exit("usage: send_bridge.py --react <message id> <emoji>")
-        out = call("/react", {"id": args[1], "emoji": args[2]})
+        out = call("/react", {"id": args[1], "emoji": REACTIONS.get(args[2], args[2])})
     else:
         if args[0] == "--file":
-            with open(args[1], encoding="utf-8") as f:
+            with open(args[1], encoding="utf-8-sig") as f:      # PowerShell adds a BOM
                 text = f.read()
         elif args[0] == "--stdin":
             text = sys.stdin.read()

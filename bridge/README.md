@@ -23,11 +23,11 @@ Pure Go (the SQLite driver is `modernc.org/sqlite`), so no C compiler is needed 
 
 | OS | install Go | build |
 |---|---|---|
-| macOS | `brew install go` | `cd bridge && go build -o bridge .` |
-| Windows | `winget install GoLang.Go` (open a new terminal) | `cd bridge; go build -o bridge.exe .` |
-| Linux | distro package or https://go.dev/dl | `cd bridge && go build -o bridge .` |
+| macOS | `brew install go` | `python3 bridge/install_service.py --build` |
+| Windows | `winget install GoLang.Go` | `python bridge\install_service.py --build` |
+| Linux | distro package or https://go.dev/dl | `python3 bridge/install_service.py --build` |
 
-`python3 bridge/install_service.py --build` runs the right one for you (`python` on Windows).
+It runs `go build -trimpath -buildvcs=false` and checks that this machine lets the result start.
 
 ## Pair once
 
@@ -43,7 +43,8 @@ Run the bridge by hand the first time, in the `bridge` folder:
 - **Code**: tap "Link with phone number instead" and type the 8 letters. One code per connection; the bridge
   renews it by itself every ~2 minutes until the phone confirms.
 
-After "Linked." the first history sync takes up to a minute. Stop the process with Ctrl-C. The session is
+After "Linked." the first history sync takes up to a minute. Stop the process with Ctrl-C before you install the
+service: a copy left running holds port 8765 and the service cannot start. The session is
 in `state/bridge/whatsmeow.db`; delete that file to pair again.
 
 ## Run it in the background
@@ -54,6 +55,15 @@ python3 bridge/install_service.py --status
 python3 bridge/install_service.py --remove   # the session store is kept
 GROUP="My group" python3 bridge/install_service.py   # mirror a group with another name
 ```
+
+On Windows use a terminal opened as administrator (Task Scheduler needs it for a logon task).
+
+The installer builds next to the current binary and swaps it in only when the new one starts. On Windows 11 Smart App
+Control can block a new build; the installer then keeps the old one and says so. Builds use `-trimpath
+-buildvcs=false`, so the same source and Go version give the same file on every machine.
+
+Don't restrict the permissions of `state\bridge` to your user only: on Windows, Claude Code's sandboxed commands run
+under a separate restricted identity and would lose access.
 
 | OS | what it installs | restart by hand |
 |---|---|---|
@@ -71,12 +81,18 @@ machine (it needs only this folder and Go).
 |---|---|---|
 | `-group` | `Claude` | the group to mirror; must be the only group with that name |
 | `-state` | `../state/bridge` | session store, inbox database, log |
-| `-listen` | `127.0.0.1:8765` | API address; loopback only, no authentication |
+| `-listen` | `127.0.0.1:8765` | API address; loopback only |
 | `-pair-phone` | | pair with a code instead of a QR (digits, country code first, no `+`) |
 | `-device-name` | `Claude inbox bridge` | name under Linked devices |
 | `-v` | | verbose whatsmeow logs |
 
 ## API
+
+Every call except `/health` needs the header `X-Bridge-Token` with the content of `state/bridge/api_token`. The bridge
+writes that file on its first run and `send_bridge.py` reads it. Requests that come from a web page (an `Origin` or
+`Sec-Fetch-Site` header) or with a `Host` that is not loopback are refused: without this, any page open in a browser on
+the machine could post to the group, and Claude would take the text as a task. After updating from a version without
+the token, run `install_service.py` again; until then the old bridge keeps accepting such requests.
 
 | call | body | result |
 |---|---|---|

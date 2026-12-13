@@ -20,6 +20,9 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from reminders import due_reminders
 
+for stream in (sys.stdout, sys.stderr):                 # Windows pipes default to a legacy code page
+    stream.reconfigure(encoding="utf-8")
+
 BOT_MARK = "🤖"
 HERE = os.path.dirname(os.path.abspath(__file__))
 INBOX = os.path.join(HERE, "state", "bridge", "inbox.db")

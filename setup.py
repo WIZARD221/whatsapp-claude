@@ -28,6 +28,8 @@ IS_MAC, IS_WIN = sys.platform == "darwin", sys.platform == "win32"
 OS_NAME = {"darwin": "macOS", "win32": "Windows"}.get(sys.platform, "Linux")
 MODEL_REPO = "ivrit-ai/whisper-large-v3-turbo-ct2"
 MODEL_DIR = os.path.join("models", "ivrit-whisper-large-v3-turbo-ct2")
+TORCH_REPO = "ivrit-ai/whisper-large-v3-turbo"                              # the same model for the fallback engine
+TORCH_DIR = os.path.join("models", "ivrit-whisper-large-v3-turbo-hf")
 CONFIG = os.path.join("state", "config.json")
 VENV_PY = os.path.join(".venv", "Scripts", "python.exe") if IS_WIN else os.path.join(".venv", "bin", "python")
 WA_DB = os.environ.get("INBOX_MACAPP_DB") or os.path.expanduser("~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared/ChatStorage.sqlite")
@@ -35,6 +37,7 @@ BRIDGE_EXE = os.path.join("bridge", "bridge.exe" if IS_WIN else "bridge")
 BRIDGE_SESSION = os.path.join("state", "bridge", "whatsmeow.db")
 BRIDGE_API = "http://127.0.0.1:8765"
 PY = "python" if IS_WIN else "python3"           # how the user runs the stdlib scripts on this OS
+ADMIN = " in a terminal opened as administrator" if IS_WIN else ""          # Task Scheduler wants it for a logon task
 
 BRIDGE_WARNING = """\
 ⚠️  The bridge uses whatsmeow, an unofficial WhatsApp client. That is outside WhatsApp's terms of
@@ -65,7 +68,11 @@ def run(cmd, quiet=True, **kw):
     if CHECK:
         warn("would run: " + (cmd if isinstance(cmd, str) else " ".join(cmd)))
         return False
-    r = subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=quiet, text=True, **kw)
+    try:
+        r = subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=quiet, text=True, encoding="utf-8", errors="replace", **kw)
+    except OSError as e:                             # missing, or blocked by the system (Smart App Control on Windows 11)
+        warn("cannot start %s: %s" % (cmd if isinstance(cmd, str) else cmd[0], e))
+        return False
     if r.returncode and quiet:
         warn("failed: %s\n    %s" % (cmd if isinstance(cmd, str) else " ".join(cmd), (r.stderr or r.stdout or "").strip()[-400:]))
     return r.returncode == 0
@@ -138,10 +145,14 @@ def choose_backend(args, cfg):
         elif not sys.stdin.isatty():
             sys.exit("\nNot a terminal: to continue with the bridge, run again with --accept-bridge-risk after reading the warning.")
         else:
-            ans = input("  Type yes to continue with the bridge, anything else to stop: ").strip().lower()
+            try:
+                ans = input("  Type yes to continue with the bridge, anything else to stop: ").strip().lower()
+            except EOFError:                         # Windows reports NUL as a terminal
+                sys.exit("\nNo input: run again with --accept-bridge-risk after reading the warning.")
             if ans != "yes":
                 sys.exit("Stopped. Run `python3 setup.py --backend macapp` for the official-apps backend (macOS).")
-        cfg["bridge_risk_accepted"] = date.today().isoformat()
+    if requested == "bridge" and not cfg.get("bridge_risk_accepted"):
+        cfg["bridge_risk_accepted"] = date.today().isoformat()       # accepted just now, by the flag or by typing yes
     cfg["backend"] = requested
     return requested, cfg
 
@@ -180,9 +191,8 @@ def step_apps(backend):
         if os.path.exists(BRIDGE_EXE):
             ok("bridge binary built (%s)" % BRIDGE_EXE)
         elif go:
-            warn("building %s" % BRIDGE_EXE)
-            if run([go, "build", "-o", os.path.basename(BRIDGE_EXE), "."], cwd="bridge"):
-                ok("bridge built")
+            if run([sys.executable, os.path.join("bridge", "install_service.py"), "--build"]):
+                ok("bridge built (%s)" % BRIDGE_EXE)
 
 
 def step_whatsapp_macapp():
@@ -217,17 +227,24 @@ def step_whatsapp_macapp():
 
 def step_bridge():
     head("3. Bridge (linked device)")
-    if not os.path.exists(BRIDGE_SESSION):
+    sys.path.insert(0, "bridge")
+    import install_service
+    h = health()
+    if not install_service.paired():
+        if h:
+            todo("The bridge is running but no phone is linked to it yet. Finish the pairing in its terminal (QR code or 8-letter "
+                 "code). If it was linked before, the phone removed it: stop it, delete state/bridge/whatsmeow.db and pair again.")
+            return
         exe = ("" if IS_WIN else "./") + os.path.basename(BRIDGE_EXE)
         todo("Pair the bridge once: in a terminal run `cd bridge` then `%s` and scan the QR code with the phone "
              "(WhatsApp → Settings → Linked devices → Link a device), or `%s -pair-phone <country code><number>` for an 8-letter "
-             "code. Stop it with Ctrl-C after \"Linked\", then run `%s bridge/install_service.py` so it starts at login." % (exe, exe, PY))
+             "code. Stop it with Ctrl-C after \"Linked\" (while it runs, the background service cannot start), then run "
+             "`%s bridge/install_service.py`%s so it starts at login." % (exe, exe, PY, ADMIN))
         return
     ok("bridge paired (state/bridge/whatsmeow.db)")
-    h = health()
     if h is None:
-        todo("The bridge is not running. Install it as a background service: `%s bridge/install_service.py` "
-             "(macOS launchd / Windows Task Scheduler / Linux systemd), or start it by hand from the bridge folder." % PY)
+        todo("The bridge is not running. Install it as a background service: `%s bridge/install_service.py`%s "
+             "(macOS launchd / Windows Task Scheduler / Linux systemd), or start it by hand from the bridge folder." % (PY, ADMIN))
         return
     if h.get("needs_pairing"):
         todo("The phone unlinked the bridge: delete state/bridge/whatsmeow.db and pair again (see bridge/README.md).")
@@ -237,15 +254,39 @@ def step_bridge():
             todo("The group has other members (%s). It must be only you." % ", ".join(h["others"]))
     else:
         warn("bridge running but the group is not resolved yet (first connection can take a minute); see state/bridge/bridge.log")
-    sys.path.insert(0, "bridge")
     try:
-        import install_service
         if install_service.OS[2]():
             ok("background service installed (restart: %s)" % " ".join(install_service.restart_command()))
         else:
-            warn("the bridge runs but is not installed as a service; `%s bridge/install_service.py` makes it survive logins and crashes" % PY)
+            warn("the bridge runs but is not installed as a service; stop it, then `%s bridge/install_service.py`%s makes it survive logins and crashes" % (PY, ADMIN))
     except Exception as e:
         warn("could not check the service: %s" % e)
+
+
+def venv_version():
+    """The version the environment's Python reports, or None when it is missing, broken or blocked."""
+    try:
+        r = subprocess.run([VENV_PY, "--version"], capture_output=True, text=True)
+        return r.stdout.strip() if r.returncode == 0 else None
+    except OSError:
+        return None
+
+
+def make_venv(uv):
+    """uv's own Python 3.12 first. When that fails or the system blocks it (uv's Python is not signed, so Smart App
+    Control can refuse it), an environment from the Python that runs this script."""
+    tries = [("uv's Python 3.12", [uv, "venv", "--clear", "--python", "3.12", ".venv"]),
+             ("this Python %s" % platform.python_version(), [sys.executable, "-m", "venv", "--clear", ".venv"])]
+    for name, cmd in tries:
+        if run(cmd) and venv_version():
+            ok("virtualenv created (%s)" % name)
+            return True
+        if not CHECK:
+            warn("no working environment from %s" % name)
+    if not CHECK:
+        todo("No working Python environment. Install Python 3.12 from python.org (Windows: winget install Python.Python.3.12), "
+             "open a new terminal and run setup again.")
+    return False
 
 
 def step_python():
@@ -263,14 +304,17 @@ def step_python():
         if not uv:
             todo("Install uv (https://docs.astral.sh/uv/getting-started/installation/) and run setup again.")
             return None
-    if os.path.exists(VENV_PY):
-        ver = subprocess.run([VENV_PY, "--version"], capture_output=True, text=True).stdout.strip()
+    ver = venv_version()
+    if ver:
         ok("virtualenv exists (%s)" % ver)
-    elif run([uv, "venv", "--python", "3.12", ".venv"]):
-        ok("virtualenv created (Python 3.12)")
-    if not os.path.exists(VENV_PY):
-        return uv
-    if subprocess.run([VENV_PY, "-c", "import faster_whisper, av, cryptography, huggingface_hub"], capture_output=True).returncode == 0:
+    else:
+        if os.path.exists(".venv"):
+            warn("the virtualenv does not start; creating it again")
+        if not make_venv(uv):
+            return uv
+    # looked up, not imported: a DLL the system blocks must not look like a missing package
+    probe = "import sys, importlib.util as u; sys.exit(any(u.find_spec(m) is None for m in ('faster_whisper', 'av', 'cryptography', 'huggingface_hub')))"
+    if subprocess.run([VENV_PY, "-c", probe], capture_output=True).returncode == 0:
         ok("python packages present")
     else:
         warn("installing faster-whisper, av, cryptography, huggingface_hub")
@@ -291,7 +335,7 @@ def step_model(cfg, args):
         warn("voice notes are off (--no-voice); Claude will ask for voice-note tasks as text. `setup.py --voice` turns them on")
     elif os.path.exists(os.path.join(MODEL_DIR, "model.bin")):
         ok("model present")
-    elif not os.path.exists(VENV_PY):
+    elif not venv_version():
         warn("model download skipped: no Python environment yet")
     else:
         warn("downloading %s (a few minutes)" % MODEL_REPO)
@@ -349,27 +393,58 @@ def step_state(backend, args):
         warn("poller not baselined yet (no messages to read); setup does it once the %s is there" % ("database" if backend == "macapp" else "bridge inbox"))
 
 
-def step_selftest(backend, cfg):
+def try_transcriber(engine):
+    """Run transcribe.py on a second of silence. Returns None when it works, else the last line of its error."""
+    import wave
+    wav = os.path.join("state", "selftest.wav")
+    with wave.open(wav, "w") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+        w.writeframes(bytes(2 * 16000))
+    r = subprocess.run([VENV_PY, "transcribe.py", wav, "--engine", engine], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    os.remove(wav)
+    with open(os.path.join("state", "selftest.log"), "a", encoding="utf-8") as f:
+        f.write("== engine %s, exit code %s\n%s%s\n" % (engine, r.returncode, r.stdout, r.stderr))
+    try:
+        json.loads(r.stdout.strip().splitlines()[-1])
+        return None
+    except (IndexError, ValueError):
+        return ((r.stderr or r.stdout).strip().splitlines() or ["no output, exit code %s" % r.returncode])[-1]
+
+
+def ct2_loads():
+    return subprocess.run([VENV_PY, "-c", "import faster_whisper"], capture_output=True).returncode == 0
+
+
+def voice_selftest(uv):
+    open(os.path.join("state", "selftest.log"), "w").close()
+    error = try_transcriber("ct2")
+    if error is None:
+        ok("transcriber loads the model and runs")
+        return
+    warn("transcriber self-test failed: %s (all of it in state/selftest.log)" % error)
+    if ct2_loads():
+        return                                       # the library is fine, so another engine is not the cure
+    warn("faster-whisper does not load on this machine%s; using the slower PyTorch engine instead (about 3.5 GB to download)"
+         % (" (Smart App Control on Windows 11 can block its DLL)" if IS_WIN else ""))
+    cpu = [] if IS_MAC else ["--index", "https://download.pytorch.org/whl/cpu"]
+    if uv and run([uv, "pip", "install", "--python", VENV_PY, "-q", "torch"] + cpu) and \
+            run([uv, "pip", "install", "--python", VENV_PY, "-q", "transformers", "numpy", "av<16"]):
+        ok("PyTorch and transformers installed")
+    code = "from huggingface_hub import snapshot_download; snapshot_download(%r, local_dir=%r, allow_patterns=['*.json', '*.txt', '*.safetensors'])" % (TORCH_REPO, TORCH_DIR)
+    if not run([VENV_PY, "-c", code], quiet=False):
+        return
+    error = try_transcriber("torch")
+    if error is None: ok("the PyTorch engine works; transcribe.py picks it by itself")
+    else: warn("the PyTorch engine failed too: %s. Voice notes will not work; send tasks as text" % error)
+
+
+def step_selftest(backend, cfg, uv):
     head("7. Self-test")
     if CHECK:
         warn("skipped (--check)")
         return
-    if cfg.get("voice") and os.path.exists(os.path.join(MODEL_DIR, "model.bin")) and os.path.exists(VENV_PY):
-        code = r'''
-import wave, struct, subprocess, json, os, sys
-p = os.path.join("state", "selftest.wav")
-with wave.open(p, "w") as w:
-    w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
-    w.writeframes(struct.pack("<" + "h" * 16000, *([0] * 16000)))
-out = subprocess.run([sys.executable, "transcribe.py", p], capture_output=True, text=True)
-os.remove(p)
-json.loads(out.stdout.strip().splitlines()[-1])
-'''
-        r = subprocess.run([VENV_PY, "-c", code], capture_output=True, text=True)
-        with open(os.path.join("state", "selftest.log"), "w", encoding="utf-8") as f:
-            f.write(r.stdout + r.stderr)
-        if r.returncode == 0: ok("transcriber loads the model and runs")
-        else: warn("transcriber self-test failed, see state/selftest.log")
+    if cfg.get("voice") and os.path.exists(os.path.join(MODEL_DIR, "model.bin")) and venv_version():
+        voice_selftest(uv)
     source = WA_DB if backend == "macapp" else os.path.join("state", "bridge", "inbox.db")
     if os.path.exists(source):
         rc = subprocess.run([sys.executable, "poll.py", "--once"], capture_output=True).returncode
@@ -431,13 +506,13 @@ def main():
         step_whatsapp_macapp()
     else:
         step_bridge()
-    step_python()
+    uv = step_python()
     step_model(cfg, args)
     save_config(cfg)
     if not CHECK:
         ok("backend: %s (state/config.json)" % backend)
     step_state(backend, args)
-    step_selftest(backend, cfg)
+    step_selftest(backend, cfg, uv)
     finish(backend)
 
 

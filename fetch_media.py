@@ -9,6 +9,7 @@ Prints JSON: {"path", "type", "mime", "title", "caption", "bytes"}.
 import hashlib, hmac, json, mimetypes, os, re, sqlite3, sys, urllib.request
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+sys.stdout.reconfigure(encoding="utf-8")                # Windows pipes default to a legacy code page
 DB = os.path.expanduser("~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared/ChatStorage.sqlite")
 INFO = {1: b"WhatsApp Image Keys", 2: b"WhatsApp Video Keys", 3: b"WhatsApp Audio Keys",
         8: b"WhatsApp Document Keys", 11: b"WhatsApp Video Keys", 15: b"WhatsApp Image Keys"}

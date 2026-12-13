@@ -6,6 +6,8 @@ library only (Python 3.9+). Pair FIRST by running the bridge once in a terminal 
   python3 bridge/install_service.py            build, install the service, start it, check /health
   python3 bridge/install_service.py --remove   stop and remove the service (the session store is kept)
   python3 bridge/install_service.py --build    only build bridge/bridge (bridge.exe on Windows)
+On Windows run it from a terminal opened as administrator: Task Scheduler asks for that.
+A new build replaces the old one only if this machine lets it run (Windows Smart App Control can block it).
   python3 bridge/install_service.py --status   is it installed, is it answering
   GROUP="My group" python3 bridge/install_service.py   mirror a group with another name
 
@@ -16,7 +18,7 @@ Per OS:
   Linux    systemd user unit  ~/.config/systemd/user/claude-inbox-bridge.service (Restart=always)
 Log: state/bridge/bridge.log. Session: state/bridge/whatsmeow.db (delete it to pair again).
 """
-import json, os, shutil, subprocess, sys, time, urllib.request
+import json, os, shutil, sqlite3, subprocess, sys, time, urllib.request
 
 BRIDGE_DIR = os.path.dirname(os.path.abspath(__file__))
 HERE = os.path.dirname(BRIDGE_DIR)                       # the project folder
@@ -54,17 +56,70 @@ def run(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
 
 
+def find_go():
+    """Go, also when it was installed a moment ago and this terminal's PATH does not have it yet."""
+    extra = [os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Go", "bin"), "/opt/homebrew/bin", "/usr/local/go/bin"]
+    return shutil.which("go") or shutil.which("go", path=os.pathsep.join(extra))
+
+
+def runs(exe):
+    """Does this machine let the program start? Smart App Control on Windows 11 blocks unsigned programs it does not know."""
+    try:
+        return subprocess.run([exe, "-h"], capture_output=True, timeout=60).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def build():
-    if not shutil.which("go"):
+    """Build next to the current binary and swap it in only when the new one starts, so an update that the
+    machine blocks never takes a working bridge down. Returns True when EXE is the new build."""
+    go = find_go()
+    if not go:
+        if os.path.exists(EXE):
+            print("Go is missing; keeping the existing", os.path.relpath(EXE, HERE))
+            return False
         sys.exit("Go is missing. Install it from https://go.dev/dl (macOS: brew install go; Windows: winget install GoLang.Go).")
     print("building", os.path.relpath(EXE, HERE))
-    r = subprocess.run(["go", "build", "-o", EXE, "."], cwd=BRIDGE_DIR)
+    new = os.path.join(BRIDGE_DIR, "bridge.new.exe" if sys.platform == "win32" else "bridge.new")
+    # no paths and no git revision in the binary: the same source and Go version give the same file everywhere
+    r = subprocess.run([go, "build", "-trimpath", "-buildvcs=false", "-o", new, "."], cwd=BRIDGE_DIR)
     if r.returncode:
         sys.exit("go build failed")
+    if not runs(new):
+        os.remove(new)
+        if os.path.exists(EXE):
+            print("WARNING: this machine does not let the new build start (on Windows 11 usually Smart App Control).\n"
+                  "Keeping the existing %s, which lacks the fixes in the new source." % os.path.relpath(EXE, HERE))
+            return False
+        sys.exit("The bridge was built, but this machine does not let it start. On Windows 11 that is usually Smart App Control\n"
+                 "(Windows Security > App & browser control), which has no exceptions for single programs. See bridge/README.md.")
+    if sys.platform == "win32" and os.path.exists(EXE):
+        run(["taskkill", "/f", "/im", "bridge.exe"])       # a running program cannot be replaced; its wrapper starts it again
+        time.sleep(1)
+    os.replace(new, EXE)
+    return True
 
 
 def paired():
-    return os.path.exists(os.path.join(STATE, "whatsmeow.db"))
+    """Is a phone linked? The session file alone does not say so: the bridge creates it before the pairing."""
+    db = os.path.join(STATE, "whatsmeow.db")
+    if not os.path.exists(db):
+        return False
+    try:
+        con = sqlite3.connect("file:%s?mode=ro" % db.replace(os.sep, "/"), uri=True, timeout=5)
+        try:
+            return con.execute("select count(*) from whatsmeow_device").fetchone()[0] > 0
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return False
+
+
+def is_admin():
+    if sys.platform != "win32":
+        return True
+    import ctypes
+    return bool(ctypes.windll.shell32.IsUserAnAdmin())
 
 
 def pairing_hint():
@@ -207,6 +262,12 @@ def main():
         return
     if arg:
         sys.exit("unknown option %s\n%s" % (arg, __doc__))
+    if not is_admin():
+        sys.exit("Windows needs administrator rights to add a logon task. Open a terminal as administrator\n"
+                 "(right-click > Run as administrator), go to this folder and run the same command again.")
+    if not installed() and health():
+        sys.exit("A bridge started by hand is still running and holds port %s. Stop it (Ctrl-C in its terminal, after it\n"
+                 "said \"Linked\"), then run this again." % LISTEN.split(":")[1])
     build()
     if not paired():
         sys.exit(pairing_hint())
