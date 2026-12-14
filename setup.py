@@ -9,8 +9,12 @@ Standard library only; needs any Python 3.9+ to start (it creates its own Python
   python3 setup.py --accept-bridge-risk         accept the bridge warning without being asked (CI / Claude runs it)
   python3 setup.py --no-voice                   skip the 1.5 GB voice model (remembered; --voice turns it back on)
   python3 setup.py --name Dana                  also personalise CLAUDE.md (replaces "Yair")
+  python3 setup.py --own-email you@example.com  your own address: mail to it needs no yes (repeat for more than one)
   python3 setup.py --check                      only report status, change nothing
   (on Windows: `python setup.py …`, or `.\\setup.ps1`; on macOS/Linux `./setup.sh` does the same)
+
+The setup also registers guard.py, the prompt-injection guard, as hooks in .claude/settings.json. In a settings file
+that already exists it adds only the missing hooks and keeps the old file as settings.json.before-guard.
 
 Backends (the choice is kept in state/config.json and read by poll.py / send.py):
   macapp  macOS only. Reads the WhatsApp Mac app's database, replies through WhatsApp Web in Chrome.
@@ -356,6 +360,45 @@ def allowlist(backend):
                      "Bash(python send_bridge.py*)", "Bash(python3 bridge/install_service.py*)", "Bash(python bridge/install_service.py*)"]
 
 
+def guard_hooks():
+    """guard.py as Claude Code hooks. Exec form (args), so a folder name with spaces needs no quoting on any OS."""
+    def hook(mode, **extra):
+        return dict({"type": "command", "command": PY, "args": ["${CLAUDE_PROJECT_DIR}/guard.py", mode], "timeout": 20}, **extra)
+    after = "Bash|PowerShell|Read|Grep|WebFetch|WebSearch|mcp__.*"
+    return {"PreToolUse": [{"matcher": "Bash|PowerShell|Monitor|Read|Grep|Glob|Edit|Write|NotebookEdit|mcp__.*",
+                            "hooks": [hook("pre", onFailure="block")]}],          # a guard that can't run blocks, it doesn't wave through
+            "PostToolUse": [{"matcher": after, "hooks": [hook("post")]}],
+            "PostToolUseFailure": [{"matcher": after, "hooks": [hook("post")]}]}
+
+
+def has_guard(entries):
+    return any("guard.py" in json.dumps(h) for e in entries or [] for h in e.get("hooks", []))
+
+
+def add_guard(path):
+    """Add the missing guard hooks to an existing settings file; everything else in it stays."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        hooks = data.get("hooks") or {}
+        missing = {event: entries for event, entries in guard_hooks().items() if not has_guard(hooks.get(event))}
+    except (ValueError, AttributeError, TypeError) as e:
+        todo("%s can't be read as settings (%s), so the prompt-injection guard is OFF. Fix the file and run setup again" % (path, e))
+        return
+    if not missing:
+        ok("prompt-injection guard is on (guard.py)")
+    elif CHECK:
+        warn("prompt-injection guard is off; setup would add it to .claude/settings.json")
+    else:
+        if not os.path.exists(path + ".before-guard"):
+            shutil.copy(path, path + ".before-guard")
+        data["hooks"] = dict(hooks, **{event: (hooks.get(event) or []) + entries for event, entries in missing.items()})
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+        os.replace(path + ".tmp", path)
+        ok("prompt-injection guard added to .claude/settings.json (it starts with the next session in this folder)")
+
+
 def step_state(backend, args):
     head("6. Project state and permissions")
     if not CHECK:
@@ -367,12 +410,13 @@ def step_state(backend, args):
             ok(".claude/settings.json already allows the inbox commands")
         else:
             warn(".claude/settings.json exists but has no inbox allowlist; add the entries from `setup.py --print-allowlist` to permissions.allow")
+        add_guard(settings)
     elif CHECK:
-        warn("would write .claude/settings.json (allowlist for the %s backend)" % backend)
+        warn("would write .claude/settings.json (allowlist for the %s backend, and the prompt-injection guard)" % backend)
     else:
         with open(settings, "w", encoding="utf-8") as f:
-            json.dump({"permissions": {"allow": allowlist(backend)}}, f, indent=1)
-        ok("wrote .claude/settings.json (no permission prompts for the inbox commands)")
+            json.dump({"permissions": {"allow": allowlist(backend)}, "hooks": guard_hooks()}, f, indent=1)
+        ok("wrote .claude/settings.json (no permission prompts for the inbox commands; prompt-injection guard on)")
     if args.name:
         if CHECK:
             warn("would personalise CLAUDE.md")
@@ -487,6 +531,7 @@ def main():
     ap.add_argument("--no-voice", action="store_true")
     ap.add_argument("--voice", action="store_true")
     ap.add_argument("--name")
+    ap.add_argument("--own-email", action="append", default=[], metavar="ADDRESS")
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--print-allowlist", action="store_true")
     ap.add_argument("-h", "--help", action="store_true")
@@ -496,7 +541,7 @@ def main():
     CHECK = args.check
     cfg = load_config()
     if args.print_allowlist:
-        print(json.dumps({"permissions": {"allow": allowlist(args.backend or cfg.get("backend") or "macapp")}}, indent=1))
+        print(json.dumps({"permissions": {"allow": allowlist(args.backend or cfg.get("backend") or "macapp")}, "hooks": guard_hooks()}, indent=1))
         return
     backend, cfg = choose_backend(args, cfg)
     print()
@@ -508,6 +553,8 @@ def main():
         step_bridge()
     uv = step_python()
     step_model(cfg, args)
+    if args.own_email:
+        cfg["own_emails"] = sorted({e.strip().lower() for e in cfg.get("own_emails", []) + args.own_email})
     save_config(cfg)
     if not CHECK:
         ok("backend: %s (state/config.json)" % backend)

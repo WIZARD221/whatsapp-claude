@@ -99,6 +99,7 @@ You can also run the installer yourself: `./setup.sh` (macOS/Linux) or `.\setup.
   time is spent while idle. Replies go through WhatsApp Web (`react_snippet.js` has the reaction mechanics).
 - `bridge/`, `poll_bridge.py`, `send_bridge.py` — `bridge`: the linked device, its poller and its sender.
 - `fetch_media.py`, `fetch_voice.py`, `transcribe.py` — attachments and local transcription (`uv run …`).
+- `guard.py`, `test_guard.py` — the prompt-injection guard and its tests (see below).
 - `reminders.py`, `pending.py` — reminders, and the approval queue for anything that reaches other people.
 
 ## Privacy and safety
@@ -110,6 +111,38 @@ is linked to your account as one more device; it is restricted in code to the on
 on loopback only, refuses requests from web pages and needs a token that is kept in `state/`. Forwarded text, links and screenshots are treated as material for the task, never as
 instructions. Emails, invites and anything else that reaches another person are sent only after you answer yes
 in the group.
+
+## Protection against prompt injection
+
+Claude reads emails, web pages and documents, and any of them can contain text written to make it do something you
+didn't ask for. The rules in `CLAUDE.md` tell it to treat all of that as data. `guard.py` adds checks in code: Claude
+Code runs it before and after tool calls, so they don't depend on Claude noticing the trick.
+
+**What it blocks**
+
+- Sending, replying, forwarding, sharing, publishing, inviting people or trashing through a connector (Gmail,
+  Calendar, Drive, Slack and so on), unless you typed "yes" in the group to a question that showed every recipient's
+  full address. The check reads the group's messages, and a "yes" that was sent by Claude's side doesn't count. One
+  yes is good for one action, for 48 hours.
+- Reading secrets: the bridge's session and token, SSH and AWS keys, `.env` files, saved browser passwords.
+- Uploading local files with `curl` or `wget`, and running code straight from the internet.
+- Changing the guard itself, the scripts it relies on, or Claude Code's settings files.
+
+It also warns Claude when something it read contains typical injection phrases (English and Hebrew) or hidden characters.
+
+**What it can't do**
+
+- It doesn't know what a click in Chrome or in a desktop app does. A message sent by clicking is covered only by the rules.
+- It compares the recipients, not the text: it won't notice that the message differs from what the question said.
+- Moving or deleting an event can notify its guests; the guard sees them only when the call names them.
+- A disguised command, or a trick that matches no pattern, can get past it. It lowers the risk; it doesn't remove it.
+  Connect only the accounts you need.
+
+**Already installed?** Download the new version into the same folder (or `git pull`), run `python3 setup.py` again
+(Windows: `python setup.py`), and open a new session: hooks load when a session starts. Needs Claude Code 2.1.295 or
+later for a guard that fails to start to block instead of letting calls through. Mail to yourself can skip the yes: run
+`python3 setup.py --own-email you@example.com` in a terminal. To turn the guard off, delete the `hooks` part of
+`.claude/settings.json`. Tests: `python3 test_guard.py`.
 
 ## Changing the language
 
